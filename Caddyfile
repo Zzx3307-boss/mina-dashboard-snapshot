@@ -1,4 +1,4 @@
-{$SITE_ADDRESS}
+hex.7cde3b14.sslip.io
 
 root * /srv/mina-dashboard
 encode gzip
