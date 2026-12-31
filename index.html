@@ -214,6 +214,8 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .post-main { display: flex; gap: 12px; min-width: 0; align-items: center; }
 .post-cover { width: 116px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 8px; background: #eeeef3; flex: none; }
 .post-cover-wrap { position: relative; flex: none; }
+.post-cover-link { display: block; border: 0; padding: 0; background: transparent; border-radius: 8px; cursor: pointer; }
+.post-cover-link:hover .post-cover { outline: 2px solid rgba(109, 92, 231, .28); outline-offset: 2px; }
 .post-duration { position: absolute; right: 4px; bottom: 4px; padding: 1px 4px; border-radius: 3px; color: #fff; background: rgba(16, 17, 24, .65); font-size: 8px; line-height: 1.5; }
 .post-info { min-width: 0; }
 .post-platform-mobile { display: none; }
@@ -814,21 +816,28 @@ dialog::backdrop { background: rgba(25, 24, 35, .32); backdrop-filter: blur(3px)
   }
 
   function renderTrendChart() {
-    const trend = getTrend();
-    const points = trend.points;
     const metric = state.metric;
+    const rows = state.data.platforms.map((platform) => {
+      const trend = getTrend(platform.id);
+      return {
+        platform,
+        posts: sum(trend.points, (point) => point.posts),
+        value: sum(trend.points, (point) => point[metric])
+      };
+    });
     const color = PLATFORM_COLORS[state.platform] || PLATFORM_COLORS.all;
     const width = 820;
     const height = 255;
-    const margin = { top: 18, right: 23, bottom: 35, left: 55 };
+    const margin = { top: 18, right: 23, bottom: 43, left: 55 };
     const plotWidth = width - margin.left - margin.right;
     const plotHeight = height - margin.top - margin.bottom;
     const baseline = margin.top + plotHeight;
-    const maxValue = niceMaximum(Math.max(...points.map((point) => Number(point[metric]) || 0), 0));
-    const maxPosts = Math.max(...points.map((point) => Number(point.posts) || 0), 1);
-    const x = (index) => margin.left + (points.length <= 1 ? plotWidth / 2 : index * plotWidth / (points.length - 1));
+    const maxValue = niceMaximum(Math.max(...rows.map((row) => Number(row.value) || 0), 0));
+    const maxPosts = Math.max(...rows.map((row) => Number(row.posts) || 0), 1);
+    const slot = plotWidth / Math.max(rows.length, 1);
+    const x = (index) => margin.left + slot * (index + .5);
     const y = (value) => margin.top + plotHeight - (Number(value) || 0) / maxValue * plotHeight;
-    const coordinates = points.map((point, index) => [x(index), y(point[metric])]);
+    const coordinates = rows.map((row, index) => [x(index), y(row.value)]);
     const linePath = coordinates.map(([px, py], index) => `${index ? 'L' : 'M'}${px.toFixed(2)},${py.toFixed(2)}`).join(' ');
     const areaPath = coordinates.length ? `${linePath} L${coordinates[coordinates.length - 1][0]},${baseline} L${coordinates[0][0]},${baseline} Z` : '';
     const grid = Array.from({ length: 5 }, (_, index) => {
@@ -836,32 +845,28 @@ dialog::backdrop { background: rgba(25, 24, 35, .32); backdrop-filter: blur(3px)
       const labelValue = maxValue * (4 - index) / 4;
       return `<line class="chart-grid-line" x1="${margin.left}" y1="${py}" x2="${width - margin.right}" y2="${py}"/><text class="chart-axis-label" x="${margin.left - 10}" y="${py + 3}" text-anchor="end">${formatNumber(labelValue)}</text>`;
     }).join('');
-    const labelEvery = Math.max(1, Math.ceil(points.length / 8));
-    const lastIndex = points.length - 1;
-    const labels = points.map((point, index) => (index === lastIndex || (index % labelEvery === 0 && lastIndex - index >= labelEvery))
-      ? `<text class="chart-axis-label" x="${x(index)}" y="${height - 10}" text-anchor="middle">${esc(point.label)}</text>` : '').join('');
-    const slot = points.length > 1 ? plotWidth / (points.length - 1) : plotWidth;
-    const barWidth = clamp(slot * .34, 5, 23);
-    const bars = points.map((point, index) => {
-      const barHeight = (Number(point.posts) || 0) / maxPosts * plotHeight * .48;
-      return `<rect class="chart-bar" x="${x(index) - barWidth / 2}" y="${baseline - barHeight}" width="${barWidth}" height="${barHeight}" rx="${Math.min(3, barWidth / 3)}"><title>${esc(point.label)} · 发布 ${fullNumber(point.posts)} 篇稿件</title></rect>`;
+    const barWidth = clamp(slot * .3, 18, 42);
+    const bars = rows.map((row, index) => {
+      const barHeight = (Number(row.posts) || 0) / maxPosts * plotHeight * .48;
+      const average = row.posts ? row.value / row.posts : 0;
+      return `<rect class="chart-bar" x="${x(index) - barWidth / 2}" y="${baseline - barHeight}" width="${barWidth}" height="${barHeight}" rx="${Math.min(4, barWidth / 4)}" style="--bar-color:${PLATFORM_COLORS[row.platform.id]};fill:${PLATFORM_COLORS[row.platform.id]}"><title>${esc(row.platform.name)} · 稿件 ${fullNumber(row.posts)} 篇 · ${METRICS[metric].label} ${fullNumber(row.value)} · 篇均 ${fullNumber(average)}</title></rect>`;
     }).join('');
-    const dots = points.map((point, index) => `<g class="chart-point">
-      <circle class="chart-dot" cx="${x(index)}" cy="${y(point[metric])}" r="3.5"/>
-      <circle class="chart-hit" cx="${x(index)}" cy="${y(point[metric])}" r="13"><title>${esc(point.label)} · ${METRICS[metric].label} ${fullNumber(point[metric])} · 稿件 ${fullNumber(point.posts)} 篇</title></circle>
-    </g>`).join('');
-    $('#trendChart').innerHTML = points.length ? `<svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" style="--line-color:${color}" aria-hidden="true">
+    const dots = rows.map((row, index) => {
+      const average = row.posts ? row.value / row.posts : 0;
+      return `<g class="chart-point">
+        <circle class="chart-dot" cx="${x(index)}" cy="${y(row.value)}" r="4"/>
+        <circle class="chart-hit" cx="${x(index)}" cy="${y(row.value)}" r="16"><title>${esc(row.platform.name)} · ${METRICS[metric].label} ${fullNumber(row.value)} · 稿件 ${fullNumber(row.posts)} 篇 · 篇均 ${fullNumber(average)}</title></circle>
+      </g>`;
+    }).join('');
+    const labels = rows.map((row, index) => `<text class="chart-axis-label" x="${x(index)}" y="${height - 13}" text-anchor="middle">${esc(row.platform.name)}</text>`).join('');
+    $('#trendChart').innerHTML = rows.length ? `<svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" style="--line-color:${color}" aria-hidden="true">
       <defs><linearGradient id="areaGradient" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${color}" stop-opacity=".18"/><stop offset="100%" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>
       ${grid}${bars}<path class="chart-area" d="${areaPath}"/><path class="chart-line" d="${linePath}"/>${dots}${labels}
-    </svg>` : '<div class="empty-state"><p>当前周期暂无趋势数据</p></div>';
-    $('#trendSubtitle').textContent = STATIC_EXPORT
-      ? `${getPlatform(state.platform)?.name || '全部平台'} · 按发布时间归组的累计${METRICS[metric].label}`
-      : `${getPlatform(state.platform)?.name || '全部平台'} · ${METRICS[metric].label}与稿件发布节奏`;
+    </svg>` : '<div class="empty-state"><p>当前周期暂无平台数据</p></div>';
+    $('#trendSubtitle').textContent = `全部平台 · 按平台汇总单稿件累计${METRICS[metric].label}`;
     $('#lineLegend').textContent = METRICS[metric].label;
     $('.legend-line').style.background = color;
-    $('#chartUnit').textContent = STATIC_EXPORT
-      ? `${RANGE_LABELS[state.range]} · 发布日归组，非周期增量`
-      : `${RANGE_LABELS[state.range]} · 悬停查看数值`;
+    $('#chartUnit').textContent = `${RANGE_LABELS[state.range]} · 柱为稿件数，悬停查看篇均指标`;
     $('#comparisonSubtitle').textContent = `各平台${METRICS[metric].label}表现`;
     $('#periodPill').textContent = RANGE_LABELS[state.range];
   }
@@ -932,6 +937,14 @@ dialog::backdrop { background: rgba(25, 24, 35, .32); backdrop-filter: blur(3px)
     return `<button class="post-title" data-open-post="${esc(post.id)}" data-drawer-tab="detail">${esc(post.title)}</button>`;
   }
 
+  function postCoverMarkup(post) {
+    const cover = safeUrl(post.cover) || 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI5NjAiIGhlaWdodD0iNTQwIiB2aWV3Qm94PSIwIDAgOTYwIDU0MCI+PHJlY3Qgd2lkdGg9Ijk2MCIgaGVpZ2h0PSI1NDAiIGZpbGw9IiNlY2VjZjMiLz48cGF0aCBkPSJtNDEwIDIxMCAxNjAgOTAtMTYwIDkwWiIgZmlsbD0iI2M0YzBkOCIvPjx0ZXh0IHg9IjQ4MCIgeT0iMzYwIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIiBmaWxsPSIjOTk5NWFjIiBmb250LXNpemU9IjI0IiBmb250LWZhbWlseT0ic2Fucy1zZXJpZiI+5pqC5peg5bCB6Z2iPC90ZXh0Pjwvc3ZnPg==';
+    const content = `<span class="post-cover-wrap"><img class="post-cover" src="${cover}" alt="${esc(post.title)}封面" loading="lazy"><span class="post-duration">${esc(post.duration || '稿件')}</span></span>`;
+    const url = safeUrl(post.url, true) || safeUrl(post.profileUrl, true);
+    if (url) return `<a class="post-cover-link" href="${url}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" aria-label="打开${esc(post.title)}原稿" title="打开原稿">${content}</a>`;
+    return `<button class="post-cover-link" data-open-post="${esc(post.id)}" data-drawer-tab="detail" aria-label="查看${esc(post.title)}详情">${content}</button>`;
+  }
+
   function renderPosts() {
     const posts = filteredPosts();
     const visible = posts.slice(0, state.visiblePosts);
@@ -944,10 +957,9 @@ dialog::backdrop { background: rgba(25, 24, 35, .32); backdrop-filter: blur(3px)
     $('#postList').innerHTML = visible.map((post) => {
       const platform = getPlatform(post.platform);
       const commentsLabel = post.commentCollectionStatus === 'visible_zero' ? '无评论' : (post.commentsRetained ? `Top ${Math.min(post.commentsRetained, 50)}` : '评论未采');
-      const cover = safeUrl(post.cover) || 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI5NjAiIGhlaWdodD0iNTQwIiB2aWV3Qm94PSIwIDAgOTYwIDU0MCI+PHJlY3Qgd2lkdGg9Ijk2MCIgaGVpZ2h0PSI1NDAiIGZpbGw9IiNlY2VjZjMiLz48cGF0aCBkPSJtNDEwIDIxMCAxNjAgOTAtMTYwIDkwWiIgZmlsbD0iI2M0YzBkOCIvPjx0ZXh0IHg9IjQ4MCIgeT0iMzYwIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIiBmaWxsPSIjOTk5NWFjIiBmb250LXNpemU9IjI0IiBmb250LWZhbWlseT0ic2Fucy1zZXJpZiI+5pqC5peg5bCB6Z2iPC90ZXh0Pjwvc3ZnPg==';
       return `<article class="post-row">
         <div class="post-main">
-          <div class="post-cover-wrap"><img class="post-cover" src="${cover}" alt="${esc(post.title)}封面" loading="lazy"><span class="post-duration">${esc(post.duration || '稿件')}</span></div>
+          ${postCoverMarkup(post)}
           <div class="post-info"><span class="post-platform-mobile">${platformLogo(post.platform, 'small')}${esc(platform?.name)}</span>${postTitleMarkup(post)}<div class="post-meta"><span>${esc(platform?.name || post.platform)}</span><i class="mini-dot"></i><time>${formatDate(post.publishedAt)}</time></div></div>
         </div>
         ${metrics.map((key) => `<div class="post-metric"><strong>${formatMetric(post.metrics?.[key])}</strong><span>${METRICS[key]?.shortLabel || key}</span></div>`).join('')}
