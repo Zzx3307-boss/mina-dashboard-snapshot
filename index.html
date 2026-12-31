@@ -182,6 +182,8 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .comparison-fill { height: 100%; border-radius: inherit; background: var(--bar-color); min-width: 3px; transform-origin: left; animation: grow .5s ease-out; }
 .comparison-foot { margin: 0 20px 16px; padding-top: 12px; border-top: 1px solid #f1f1f5; color: #a0a1ac; display: flex; align-items: center; gap: 5px; font-size: 9px; }
 .comparison-foot svg { width: 12px; height: 12px; }
+/* 公开看板：图表全量累计口径，隐藏时间筛选器 */
+body.static-export .segmented { display: none; }
 /* 组合图（稿件数柱 + 播放量柱 + 互动量折线，双 Y 轴） */
 .legend-bar-posts { background: #4a7dff; }
 .legend-bar-plays { background: #f5853c; }
@@ -886,17 +888,19 @@ dialog::backdrop { background: rgba(25, 24, 35, .32); backdrop-filter: blur(3px)
 
   const COMBO_COLORS = { posts: '#4a7dff', plays: '#f5853c', interactions: '#f2c94c' };
 
+  function platformTotals(platformId) {
+    // 全量累计口径：端口下所有稿件的总数据，不按时间归因
+    const posts = state.data.posts.filter((post) => post.platform === platformId);
+    return {
+      posts: posts.length,
+      plays: sum(posts, (post) => post.metrics?.plays),
+      interactions: sum(posts, (post) => interactionTotal(post.metrics))
+    };
+  }
+
   function renderTrendChart() {
     // 大表：X=平台端口；左轴=稿件数(蓝柱)+总播放量(橙柱,万)；右轴=总互动量(黄色折线,万)
-    const rows = state.data.platforms.map((platform) => {
-      const trend = getTrend(platform.id);
-      return {
-        platform,
-        posts: sum(trend.points, (point) => point.posts),
-        plays: sum(trend.points, (point) => point.plays),
-        interactions: sum(trend.points, (point) => point.interactions)
-      };
-    });
+    const rows = state.data.platforms.map((platform) => ({ platform, ...platformTotals(platform.id) }));
     const width = 860;
     const height = 290;
     const margin = { top: 30, right: 52, bottom: 42, left: 52 };
@@ -941,16 +945,16 @@ dialog::backdrop { background: rgba(25, 24, 35, .32); backdrop-filter: blur(3px)
     $('#trendChart').innerHTML = rows.length ? `<svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
       ${grid}${bars}${line}${labels}
     </svg>` : '<div class="empty-state"><p>当前周期暂无平台数据</p></div>';
-    $('#trendSubtitle').textContent = '各端口全部稿件的总播放量与总互动量';
-    $('#chartUnit').textContent = `${RANGE_LABELS[state.range]} · 左轴：稿件数 / 播放量（万） · 右轴：互动量（万）`;
-    $('#comparisonSubtitle').textContent = `各平台${METRICS[state.metric].label}表现`;
-    $('#periodPill').textContent = RANGE_LABELS[state.range];
+    $('#trendSubtitle').textContent = '各端口全部稿件的总播放量与总互动量（累计口径，不按时间归因）';
+    $('#chartUnit').textContent = '全部稿件 · 左轴：稿件数 / 播放量（万） · 右轴：互动量（万）';
+    $('#comparisonSubtitle').textContent = `各平台累计${METRICS[state.metric].label}表现`;
+    $('#periodPill').textContent = '全部稿件';
   }
 
   function renderComparison() {
     const rows = state.data.platforms.map((platform) => {
-      const trend = getTrend(platform.id);
-      return { platform, value: sum(trend.points, (point) => point[state.metric]) };
+      const totals = platformTotals(platform.id);
+      return { platform, value: state.metric === 'interactions' ? totals.interactions : totals.plays };
     }).sort((a, b) => b.value - a.value);
     const total = sum(rows, (row) => row.value);
     const maximum = Math.max(...rows.map((row) => row.value), 1);
